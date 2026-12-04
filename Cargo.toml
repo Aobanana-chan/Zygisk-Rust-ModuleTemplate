@@ -8,6 +8,7 @@ authors = ["Aobanana"]
 [dependencies]
 bitflags = "2.5.0"
 jni = "0.21.1"
+libc = "0.2"
 log = "0.4.14"
 
 [lib]

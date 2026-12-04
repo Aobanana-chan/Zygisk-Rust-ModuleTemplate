@@ -2,11 +2,20 @@ use std::os::raw::*;
 
 use jni::{objects::JString, sys::*};
 
+#[cfg(unix)]
+pub use libc::{dev_t, ino_t};
+#[cfg(not(unix))]
+#[allow(non_camel_case_types)]
+pub type dev_t = u64;
+#[cfg(not(unix))]
+#[allow(non_camel_case_types)]
+pub type ino_t = u64;
+
 #[allow(non_camel_case_types)]
 type c_bool = bool;
 type Module = crate::module::RawModule;
 
-pub const API_VERSION: c_long = 3;
+pub const API_VERSION: c_long = 4;
 
 #[repr(C)]
 pub(crate) struct ModuleAbi {
@@ -28,8 +37,8 @@ pub(crate) struct RawApiTable {
     pub hook_jni_native_methods:
         Option<extern "C" fn(*mut JNIEnv, *const c_char, *mut JNINativeMethod, c_int)>,
     pub plt_hook_register:
-        Option<extern "C" fn(*const c_char, *const c_char, *mut (), *mut *mut ())>,
-    pub plt_hook_exclude: Option<extern "C" fn(*const c_char, *const c_char)>,
+        Option<extern "C" fn(dev_t, ino_t, *const c_char, *mut (), *mut *mut ())>,
+    pub exempt_fd: Option<extern "C" fn(c_int) -> c_bool>,
     pub plt_hook_commit: Option<extern "C" fn() -> c_bool>,
 
     // Zygisk functions
@@ -113,10 +122,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abi_struct_layouts_match_zygisk_v3() {
+    fn abi_struct_layouts_match_zygisk_v4() {
         let ptr_size = size_of::<*const ()>();
 
-        // AppSpecializeArgs_v3 has 10 required + 7 optional pointer-sized fields
+        // AppSpecializeArgs_v4 (= v3) has 10 required + 7 optional pointer-sized fields
         assert_eq!(size_of::<AppSpecializeArgs>(), 17 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, uid), 0 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, gid), 1 * ptr_size);
@@ -139,10 +148,10 @@ mod tests {
         // ServerSpecializeArgs_v1 has 6 pointer-sized fields
         assert_eq!(size_of::<ServerSpecializeArgs>(), 6 * ptr_size);
 
-        // RawApiTable v3 has 10 pointer-sized fields
+        // RawApiTable v4 has 10 pointer-sized fields
         assert_eq!(size_of::<RawApiTable>(), 10 * ptr_size);
 
-        // ModuleAbi v3 has api_version (c_long, pointer-aligned) + 5 pointers
+        // ModuleAbi v4 has api_version (c_long, pointer-aligned) + 5 pointers
         assert_eq!(
             size_of::<ModuleAbi>(),
             size_of::<c_long>().max(ptr_size) + 5 * ptr_size

@@ -1,4 +1,4 @@
-use std::ffi::CStr;
+use std::{ffi::CStr, os::raw::c_int};
 
 use jni::{
     strings::JNIStr,
@@ -6,7 +6,7 @@ use jni::{
     JNIEnv,
 };
 
-use crate::binding::{RawApiTable, StateFlags, ZygiskOption};
+use crate::binding::{dev_t, ino_t, RawApiTable, StateFlags, ZygiskOption};
 
 /// A handle to API functions provided by the Zygisk runtime. Use this to call utility functions
 /// or to interface with Zygisk.
@@ -82,6 +82,19 @@ impl<'a> ZygiskApi<'a> {
             .unwrap_or(StateFlags::empty())
     }
 
+    /// Exempt the provided file descriptor from being automatically closed.
+    ///
+    /// This API only makes sense in `pre_app_specialize`; calling this method in any other situation
+    /// is either a no-op (returns `true`) or an error (returns `false`).
+    ///
+    /// When `false` is returned, the provided file descriptor will eventually be closed by zygote.
+    pub fn exempt_fd(&self, fd: c_int) -> bool {
+        self.inner
+            .exempt_fd
+            .map(|func| func(fd))
+            .unwrap_or(false)
+    }
+
     /// Hook JNI native methods for a Java class.
     ///
     /// This looks up all registered JNI native methods and replaces them with your own functions.
@@ -111,7 +124,10 @@ impl<'a> ZygiskApi<'a> {
         }
     }
 
-    /// For ELFs loaded in memory matching `regex`, replace function `symbol` with `new_func`.
+    /// Hook functions in the PLT (Procedure Linkage Table) of ELFs loaded in memory.
+    ///
+    /// The `dev` and `inode` pair from `/proc/[PID]/maps` uniquely identifies a file mapped into
+    /// memory. For matching ELFs loaded in memory, replace function `symbol` with `new_func`.
     ///
     /// The type `*mut ()` is used in place of Rust function pointer types.
     ///
@@ -123,31 +139,21 @@ impl<'a> ZygiskApi<'a> {
     /// memory unsafety.
     pub unsafe fn plt_hook_register(
         &self,
-        regex: &CStr,
+        dev: dev_t,
+        inode: ino_t,
         symbol: &CStr,
         new_func: *mut (),
         old_func: Option<&mut *mut ()>,
     ) {
         if let Some(func) = self.inner.plt_hook_register {
             func(
-                regex.as_ptr(),
+                dev,
+                inode,
                 symbol.as_ptr(),
                 new_func,
                 old_func
                     .map(|r| r as *mut *mut ())
                     .unwrap_or(std::ptr::null_mut()),
-            );
-        }
-    }
-
-    /// For ELFs loaded in memory matching `regex`, exclude hooks registered for `symbol`.
-    ///
-    /// If `symbol` is `None`, then all symbols will be excluded.
-    pub fn plt_hook_exclude(&self, regex: &CStr, symbol: Option<&CStr>) {
-        if let Some(func) = self.inner.plt_hook_exclude {
-            func(
-                regex.as_ptr(),
-                symbol.map(CStr::as_ptr).unwrap_or(std::ptr::null()),
             );
         }
     }
@@ -182,5 +188,68 @@ impl<'a> ZygiskApi<'a> {
     pub unsafe fn retain(self) -> ZygiskApi<'static> {
         // We only need to extend the lifetime, so a simple transmute is sufficient for this case.
         std::mem::transmute(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{ffi::CString, os::raw::c_char};
+
+    use super::*;
+
+    extern "C" fn mock_exempt_fd(fd: c_int) -> bool {
+        fd == 42
+    }
+
+    extern "C" fn mock_get_flags(_this: *const ()) -> u32 {
+        StateFlags::PROCESS_GRANTED_ROOT.bits() | (1 << 10)
+    }
+
+    extern "C" fn mock_plt_hook_register(
+        dev: dev_t,
+        inode: ino_t,
+        _symbol: *const c_char,
+        new_func: *mut (),
+        old_func: *mut *mut (),
+    ) {
+        assert_eq!(dev, 0xfe00);
+        assert_eq!(inode, 235);
+        if !old_func.is_null() {
+            unsafe {
+                *old_func = new_func;
+            }
+        }
+    }
+
+    #[test]
+    fn v4_api_table_calls_work() {
+        let table = RawApiTable {
+            this: std::ptr::null(),
+            register_module: None,
+            hook_jni_native_methods: None,
+            plt_hook_register: Some(mock_plt_hook_register),
+            exempt_fd: Some(mock_exempt_fd),
+            plt_hook_commit: None,
+            connect_companion: None,
+            set_option: None,
+            get_module_dir: None,
+            get_flags: Some(mock_get_flags),
+        };
+        let api = ZygiskApi::from_raw(&table);
+
+        assert!(api.exempt_fd(42));
+        assert!(!api.exempt_fd(7));
+
+        let flags = api.get_flags();
+        assert!(flags.contains(StateFlags::PROCESS_GRANTED_ROOT));
+        assert_eq!(flags.bits(), StateFlags::PROCESS_GRANTED_ROOT.bits() | (1 << 10));
+
+        let sym = CString::new("open").unwrap();
+        let dummy = 0x1234usize as *mut ();
+        let mut old = std::ptr::null_mut();
+        unsafe {
+            api.plt_hook_register(0xfe00, 235, &sym, dummy, Some(&mut old));
+        }
+        assert_eq!(old, dummy);
     }
 }
