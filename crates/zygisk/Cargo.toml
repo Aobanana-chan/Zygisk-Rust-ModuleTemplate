@@ -1,0 +1,12 @@
+[package]
+name = "zygisk"
+version = "0.2.0"
+edition = "2021"
+authors = ["Aobanana"]
+description = "Rust bindings for the Zygisk module API"
+
+[dependencies]
+bitflags = "2.5.0"
+jni = "0.21.1"
+libc = "0.2"
+log = "0.4.14"

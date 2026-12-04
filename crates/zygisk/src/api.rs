@@ -1,8 +1,13 @@
 use std::{ffi::CStr, os::raw::c_int};
+#[cfg(unix)]
+use std::os::unix::{
+    io::{FromRawFd, OwnedFd},
+    net::UnixStream,
+};
 
 use jni::{
     strings::JNIStr,
-    sys::{jint, JNINativeMethod},
+    sys::{self, jint, JNINativeMethod},
     JNIEnv,
 };
 
@@ -23,24 +28,27 @@ use crate::binding::{dev_t, ino_t, RawApiTable, StateFlags, ZygiskOption};
 /// [Self::retain()].
 pub struct ZygiskApi<'a> {
     inner: &'a RawApiTable,
+    env: *mut sys::JNIEnv,
 }
 
 impl<'a> ZygiskApi<'a> {
-    /// Connect to a root companion process and get a Unix domain socket for IPC.
+    /// Get a scoped [JNIEnv] handle valid for the duration of the current callback.
+    ///
+    /// Returns `None` if no valid `JNIEnv` pointer is available.
+    pub fn jni_env(&self) -> Option<JNIEnv<'_>> {
+        if self.env.is_null() {
+            None
+        } else {
+            unsafe { JNIEnv::from_raw(self.env).ok() }
+        }
+    }
+
+    /// Connect to a root companion process and get a raw Unix domain socket fd for IPC.
     ///
     /// This API only works in the `pre[XXX]Specialize` functions due to SELinux restrictions.
     ///
-    /// The `pre[XXX]Specialize` functions run with the same privilege of zygote.
-    /// If you would like to do some operations with superuser permissions, register a handler
-    /// function that would be called in the root process with `zygisk_companion!(handler_func)`.
-    /// Another good use case for a companion process is that if you want to share some resources
-    /// across multiple processes, hold the resources in the companion process and pass it over.
-    ///
-    /// The root companion process is ABI aware; that is, when calling this function from a 32-bit
-    /// process, you will be connected to a 32-bit companion process, and vice versa for 64-bit.
-    ///
-    /// Returns a file descriptor to a socket that is connected to the socket passed to your
-    /// module's companion request handler. Returns -1 if the connection attempt failed.
+    /// Returns -1 if the connection attempt failed. Prefer [Self::connect_companion_stream()]
+    /// on Unix/Android targets for automatic file descriptor cleanup.
     pub fn connect_companion(&self) -> i32 {
         self.inner
             .connect_companion
@@ -48,19 +56,49 @@ impl<'a> ZygiskApi<'a> {
             .unwrap_or(-1)
     }
 
-    /// Get the file descriptor of the root folder of the current module.
+    /// Connect to a root companion process and get an owned [UnixStream] for IPC.
+    ///
+    /// This API only works in the `pre[XXX]Specialize` functions due to SELinux restrictions.
+    #[cfg(unix)]
+    pub fn connect_companion_stream(&self) -> std::io::Result<UnixStream> {
+        let fd = self.connect_companion();
+        if fd < 0 {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                "failed to connect to Zygisk companion",
+            ))
+        } else {
+            Ok(unsafe { UnixStream::from_raw_fd(fd) })
+        }
+    }
+
+    /// Get the raw file descriptor of the root folder of the current module.
     ///
     /// This API only works in the `pre[XXX]Specialize` functions.
-    /// Accessing the directory returned is only possible in the `pre[XXX]Specialize` functions
-    /// or in the root companion process (assuming that you sent the fd over the socket).
-    /// Both restrictions are due to SELinux and UID.
     ///
-    /// Returns -1 if errors occurred.
+    /// Returns -1 if errors occurred. Prefer [Self::get_module_dir_fd()] on Unix/Android
+    /// targets for automatic file descriptor cleanup.
     pub fn get_module_dir(&self) -> i32 {
         self.inner
             .get_module_dir
             .map(|func| func(self.inner.this))
             .unwrap_or(-1)
+    }
+
+    /// Get an owned directory [OwnedFd] of the root folder of the current module.
+    ///
+    /// This API only works in the `pre[XXX]Specialize` functions.
+    #[cfg(unix)]
+    pub fn get_module_dir_fd(&self) -> std::io::Result<OwnedFd> {
+        let fd = self.get_module_dir();
+        if fd < 0 {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "failed to get module directory fd",
+            ))
+        } else {
+            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        }
     }
 
     /// Set various options for your module.
@@ -170,8 +208,8 @@ impl<'a> ZygiskApi<'a> {
 }
 
 impl<'a> ZygiskApi<'a> {
-    pub(crate) fn from_raw(inner: &'a RawApiTable) -> ZygiskApi<'a> {
-        ZygiskApi { inner }
+    pub(crate) fn from_raw(inner: &'a RawApiTable, env: *mut sys::JNIEnv) -> ZygiskApi<'a> {
+        ZygiskApi { inner, env }
     }
 
     /// Retain the API handle to be used across function calls to [ZygiskModule](crate::ZygiskModule)
@@ -189,6 +227,74 @@ impl<'a> ZygiskApi<'a> {
         // We only need to extend the lifetime, so a simple transmute is sufficient for this case.
         std::mem::transmute(self)
     }
+}
+
+fn make_dev(major: u32, minor: u32) -> dev_t {
+    #[cfg(unix)]
+    {
+        #[allow(unused_unsafe)]
+        unsafe {
+            libc::makedev(major, minor)
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        ((major as u64 & 0xfff) << 8)
+            | (minor as u64 & 0xff)
+            | ((major as u64 & !0xfff) << 32)
+            | ((minor as u64 & !0xff) << 12)
+    }
+}
+
+/// Parse `/proc/self/maps` content and return the `(dev, inode)` pair for the first mapped
+/// file whose pathname ends with `path_suffix` (e.g. `"/libc.so"` or `"/system/lib64/libc.so"`).
+pub fn parse_maps_dev_inode(maps: &str, path_suffix: &str) -> Option<(dev_t, ino_t)> {
+    for line in maps.lines() {
+        let mut fields = line.split_whitespace();
+        let _addr = fields.next()?;
+        let _perms = fields.next()?;
+        let _offset = fields.next()?;
+        let dev_str = fields.next()?;
+        let inode_str = fields.next()?;
+        let Some(pathname) = fields.next() else {
+            continue;
+        };
+
+        if !pathname.ends_with(path_suffix) {
+            continue;
+        }
+
+        let Ok(inode_u64) = inode_str.parse::<u64>() else {
+            continue;
+        };
+        if inode_u64 == 0 {
+            continue;
+        }
+        #[allow(irrefutable_let_patterns)]
+        let Ok(inode) = ino_t::try_from(inode_u64) else {
+            continue;
+        };
+
+        let Some((major_hex, minor_hex)) = dev_str.split_once(':') else {
+            continue;
+        };
+        let (Ok(major), Ok(minor)) = (
+            u32::from_str_radix(major_hex, 16),
+            u32::from_str_radix(minor_hex, 16),
+        ) else {
+            continue;
+        };
+
+        return Some((make_dev(major, minor), inode));
+    }
+    None
+}
+
+/// Look up the `(dev, inode)` pair for a mapped ELF in `/proc/self/maps` matching `path_suffix`
+/// (e.g. `"/libc.so"`), for use with [ZygiskApi::plt_hook_register()].
+pub fn find_library_dev_inode(path_suffix: &str) -> std::io::Result<Option<(dev_t, ino_t)>> {
+    let maps = std::fs::read_to_string("/proc/self/maps")?;
+    Ok(parse_maps_dev_inode(&maps, path_suffix))
 }
 
 #[cfg(test)]
@@ -235,7 +341,7 @@ mod tests {
             get_module_dir: None,
             get_flags: Some(mock_get_flags),
         };
-        let api = ZygiskApi::from_raw(&table);
+        let api = ZygiskApi::from_raw(&table, std::ptr::null_mut());
 
         assert!(api.exempt_fd(42));
         assert!(!api.exempt_fd(7));
@@ -251,5 +357,23 @@ mod tests {
             api.plt_hook_register(0xfe00, 235, &sym, dummy, Some(&mut old));
         }
         assert_eq!(old, dummy);
+    }
+
+    #[test]
+    fn parse_maps_finds_dev_and_inode() {
+        let sample = "\
+7000000000-7000001000 rw-p 00000000 00:00 0                              [anon:dalvik-jit]
+56b4346000-56b4347000 r-xp 00002000 fe:00 235                            /system/bin/app_process64
+7f12340000-7f12350000 r--p 00000000 fd:02 1048576                        /apex/com.android.runtime/lib64/bionic/libc.so
+";
+        assert_eq!(
+            parse_maps_dev_inode(sample, "/app_process64"),
+            Some((make_dev(0xfe, 0x00), 235))
+        );
+        assert_eq!(
+            parse_maps_dev_inode(sample, "/libc.so"),
+            Some((make_dev(0xfd, 0x02), 1_048_576))
+        );
+        assert_eq!(parse_maps_dev_inode(sample, "/libmissing.so"), None);
     }
 }

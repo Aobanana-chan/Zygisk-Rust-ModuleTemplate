@@ -1,4 +1,4 @@
-use jni::JNIEnv;
+use jni::{sys, JNIEnv};
 
 use crate::{
     binding::{ModuleAbi, RawApiTable},
@@ -10,9 +10,9 @@ use crate::{
 pub trait ZygiskModule {
     /// This function is called when the module is loaded into the target process.
     ///
-    /// A Zygisk API handle will be sent as an argument; call utility functions or interface
-    /// with Zygisk through this handle.
-    fn on_load(&mut self, api: ZygiskApi, env: JNIEnv<'static>) {}
+    /// A Zygisk API handle and a scoped `JNIEnv` will be sent as arguments; call utility functions
+    /// or interface with Zygisk through this handle.
+    fn on_load(&mut self, api: ZygiskApi, env: &mut JNIEnv) {}
 
     /// This function is called before the app process is specialized.
     /// At this point, the process just got forked from zygote, but no app specific specialization
@@ -23,9 +23,9 @@ pub trait ZygiskModule {
     /// reference to a single [AppSpecializeArgs] object. You can read and overwrite these arguments
     /// to change how the app process will be specialized.
     ///
-    /// If you need to run some operations as superuser, you can call `ZygiskApi::connect_companion()`
-    /// to get a socket to do IPC calls with a root companion process.
-    /// See [ZygiskApi::connect_companion] for more info.
+    /// If you need to run some operations as superuser, you can call
+    /// [ZygiskApi::connect_companion_stream()] to get a socket to do IPC calls with a root
+    /// companion process.
     fn pre_app_specialize(&mut self, api: ZygiskApi, args: &mut AppSpecializeArgs) {}
 
     /// This function is called after the app process is specialized.
@@ -49,6 +49,7 @@ pub trait ZygiskModule {
 pub(crate) struct RawModule {
     pub inner: *mut dyn ZygiskModule,
     pub api_table: *const RawApiTable,
+    pub env: *mut sys::JNIEnv,
 }
 
 impl crate::binding::ModuleAbi {
@@ -58,7 +59,7 @@ impl crate::binding::ModuleAbi {
                 extern "C" fn $name(module: *mut RawModule, args: $arg_type) {
                     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
                         let raw = &*module;
-                        let api = ZygiskApi::from_raw(&*raw.api_table);
+                        let api = ZygiskApi::from_raw(&*raw.api_table, raw.env);
                         (*raw.inner).$name(api, args);
                     }))
                     .is_err()

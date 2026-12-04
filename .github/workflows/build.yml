@@ -1,0 +1,48 @@
+name: Build Zygisk Module
+
+on:
+  push:
+    branches: [v2, v3, v4]
+  pull_request:
+    branches: [v2, v3, v4]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: |
+            armv7-linux-androideabi
+            i686-linux-android
+            aarch64-linux-android
+            x86_64-linux-android
+
+      - name: Run unit tests
+        run: cargo test --workspace
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r26d
+          add-to-path: false
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build module zip
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: python3 build.py
+
+      - name: Upload module artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zygisk-module-${{ github.ref_name }}
+          path: out/*.zip
