@@ -46,7 +46,6 @@ pub struct AppSpecializeArgs<'a> {
     pub gid: &'a mut jint,
     pub gids: &'a mut jintArray,
     pub runtime_flags: &'a mut jint,
-    pub rlimits: &'a mut jobjectArray,
     pub mount_external: &'a mut jint,
     pub se_info: &'a mut JString<'a>,
     pub nice_name: &'a mut JString<'a>,
@@ -144,24 +143,23 @@ mod tests {
     fn abi_struct_layouts_match_zygisk_v2() {
         let ptr_size = size_of::<*const ()>();
 
-        // AppSpecializeArgs_v1/v2 has 10 required + 6 optional pointer-sized fields
-        assert_eq!(size_of::<AppSpecializeArgs>(), 16 * ptr_size);
+        // AppSpecializeArgs_v1/v2 has 9 required + 6 optional pointer-sized fields
+        assert_eq!(size_of::<AppSpecializeArgs>(), 15 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, uid), 0 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, gid), 1 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, gids), 2 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, runtime_flags), 3 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, rlimits), 4 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, mount_external), 5 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, se_info), 6 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, nice_name), 7 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, instruction_set), 8 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, app_data_dir), 9 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, is_child_zygote), 10 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, is_top_app), 11 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, pkg_data_info_list), 12 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, whitelisted_data_info_list), 13 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, mount_data_dirs), 14 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, mount_storage_dirs), 15 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, mount_external), 4 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, se_info), 5 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, nice_name), 6 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, instruction_set), 7 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, app_data_dir), 8 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, is_child_zygote), 9 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, is_top_app), 10 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, pkg_data_info_list), 11 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, whitelisted_data_info_list), 12 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, mount_data_dirs), 13 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, mount_storage_dirs), 14 * ptr_size);
 
         // ServerSpecializeArgs_v1 has 6 pointer-sized fields
         assert_eq!(size_of::<ServerSpecializeArgs>(), 6 * ptr_size);
