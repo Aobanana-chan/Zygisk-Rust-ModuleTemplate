@@ -12,13 +12,14 @@ log = "0.4.14"
 
 [lib]
 name = "zygisk_template"
-crate_type = ["cdylib"]
+crate-type = ["cdylib"]
 
 [profile.release]
 strip = true  # Automatically strip symbols from the binary.
 opt-level = "z"  # Optimize for size.
 lto = true
+codegen-units = 1
+panic = "abort"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.13.3"
-ndk = "0.8.0"

@@ -11,11 +11,11 @@ pub const API_VERSION: c_long = 2;
 #[repr(C)]
 pub(crate) struct ModuleAbi {
     pub api_version: c_long,
-    pub this: &'static mut Module,
-    pub pre_app_specialize: extern "C" fn(&mut Module, &mut AppSpecializeArgs),
-    pub post_app_specialize: extern "C" fn(&mut Module, &AppSpecializeArgs),
-    pub pre_server_specialize: extern "C" fn(&mut Module, &mut ServerSpecializeArgs),
-    pub post_server_specialize: extern "C" fn(&mut Module, &ServerSpecializeArgs),
+    pub this: *mut Module,
+    pub pre_app_specialize: extern "C" fn(*mut Module, &mut AppSpecializeArgs),
+    pub post_app_specialize: extern "C" fn(*mut Module, &AppSpecializeArgs),
+    pub pre_server_specialize: extern "C" fn(*mut Module, &mut ServerSpecializeArgs),
+    pub post_server_specialize: extern "C" fn(*mut Module, &ServerSpecializeArgs),
 }
 
 #[repr(C)]
@@ -46,19 +46,20 @@ pub struct AppSpecializeArgs<'a> {
     pub gid: &'a mut jint,
     pub gids: &'a mut jintArray,
     pub runtime_flags: &'a mut jint,
+    pub rlimits: &'a mut jobjectArray,
     pub mount_external: &'a mut jint,
     pub se_info: &'a mut JString<'a>,
     pub nice_name: &'a mut JString<'a>,
     pub instruction_set: &'a mut JString<'a>,
     pub app_data_dir: &'a mut JString<'a>,
 
-    // Optional arguments. Please check whether the pointer is null before de-referencing
-    pub is_child_zygote: Option<&'a jboolean>,
-    pub is_top_app: Option<&'a jboolean>,
-    pub pkg_data_info_list: Option<&'a jobjectArray>,
-    pub whitelisted_data_info_list: Option<&'a jobjectArray>,
-    pub mount_data_dirs: Option<&'a jboolean>,
-    pub mount_storage_dirs: Option<&'a jboolean>,
+    // Optional arguments. Please check whether the option is `Some` before de-referencing
+    pub is_child_zygote: Option<&'a mut jboolean>,
+    pub is_top_app: Option<&'a mut jboolean>,
+    pub pkg_data_info_list: Option<&'a mut jobjectArray>,
+    pub whitelisted_data_info_list: Option<&'a mut jobjectArray>,
+    pub mount_data_dirs: Option<&'a mut jboolean>,
+    pub mount_storage_dirs: Option<&'a mut jboolean>,
 }
 
 #[repr(C)]
@@ -101,5 +102,56 @@ bitflags::bitflags! {
 
         /// The current process was added on the denylist.
         const PROCESS_ON_DENYLIST = (1 << 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::{offset_of, size_of};
+
+    use super::*;
+
+    #[test]
+    fn abi_struct_layouts_match_zygisk_v2() {
+        let ptr_size = size_of::<*const ()>();
+
+        // AppSpecializeArgs_v1/v2 has 10 required + 6 optional pointer-sized fields
+        assert_eq!(size_of::<AppSpecializeArgs>(), 16 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, uid), 0 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, gid), 1 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, gids), 2 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, runtime_flags), 3 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, rlimits), 4 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, mount_external), 5 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, se_info), 6 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, nice_name), 7 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, instruction_set), 8 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, app_data_dir), 9 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, is_child_zygote), 10 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, is_top_app), 11 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, pkg_data_info_list), 12 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, whitelisted_data_info_list), 13 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, mount_data_dirs), 14 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, mount_storage_dirs), 15 * ptr_size);
+
+        // ServerSpecializeArgs_v1 has 6 pointer-sized fields
+        assert_eq!(size_of::<ServerSpecializeArgs>(), 6 * ptr_size);
+
+        // RawApiTable v2 has 10 pointer-sized fields
+        assert_eq!(size_of::<RawApiTable>(), 10 * ptr_size);
+
+        // ModuleAbi v2 has api_version (c_long, pointer-aligned) + 5 pointers
+        assert_eq!(
+            size_of::<ModuleAbi>(),
+            size_of::<c_long>().max(ptr_size) + 5 * ptr_size
+        );
+    }
+
+    #[test]
+    fn unknown_state_flags_do_not_panic() {
+        let flags = StateFlags::from_bits_retain(0b1111_0011);
+        assert!(flags.contains(StateFlags::PROCESS_GRANTED_ROOT));
+        assert!(flags.contains(StateFlags::PROCESS_ON_DENYLIST));
+        assert_eq!(flags.bits(), 0b1111_0011);
     }
 }

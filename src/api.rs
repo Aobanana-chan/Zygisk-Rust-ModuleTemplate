@@ -78,7 +78,7 @@ impl<'a> ZygiskApi<'a> {
         self.inner
             .get_flags
             .map(|func| func(self.inner.this))
-            .map(|raw| StateFlags::from_bits(raw).expect("unsupported flag returned by Magisk"))
+            .map(StateFlags::from_bits_retain)
             .unwrap_or(StateFlags::empty())
     }
 
@@ -97,7 +97,7 @@ impl<'a> ZygiskApi<'a> {
     /// memory unsafety.
     pub unsafe fn hook_jni_native_methods(
         &self,
-        env: JNIEnv,
+        env: &JNIEnv,
         class_name: &JNIStr,
         methods: &mut [JNINativeMethod],
     ) {
@@ -164,7 +164,7 @@ impl<'a> ZygiskApi<'a> {
 }
 
 impl<'a> ZygiskApi<'a> {
-    pub(crate) fn from_raw(inner: &'a RawApiTable) -> ZygiskApi {
+    pub(crate) fn from_raw(inner: &'a RawApiTable) -> ZygiskApi<'a> {
         ZygiskApi { inner }
     }
 

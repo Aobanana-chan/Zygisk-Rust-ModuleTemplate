@@ -47,17 +47,24 @@ pub trait ZygiskModule {
 /// This exists since the Zygisk API binding requires any `this` pointers to be thin,
 /// while Rust's `dyn` pointers are not.
 pub(crate) struct RawModule {
-    pub inner: &'static mut dyn ZygiskModule,
+    pub inner: *mut dyn ZygiskModule,
     pub api_table: *const RawApiTable,
 }
 
 impl crate::binding::ModuleAbi {
-    pub(crate) fn from_module(module: &'static mut RawModule) -> ModuleAbi {
+    pub(crate) fn from_module(module: *mut RawModule) -> ModuleAbi {
         macro_rules! def_func {
             ($name: ident, $arg_type: ty) => {
-                extern "C" fn $name(module: &mut RawModule, args: $arg_type) {
-                    let api = unsafe { ZygiskApi::from_raw(&*module.api_table) };
-                    module.inner.$name(api, args);
+                extern "C" fn $name(module: *mut RawModule, args: $arg_type) {
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                        let raw = &*module;
+                        let api = ZygiskApi::from_raw(&*raw.api_table);
+                        (*raw.inner).$name(api, args);
+                    }))
+                    .is_err()
+                    {
+                        std::process::abort();
+                    }
                 }
             };
         }
