@@ -46,7 +46,7 @@ rustup target add x86_64-linux-android      # for x86_64
 And then, artifact will put in `out`
 
 ## Problem
-Only Support API of Version 2
+Only Support API of Version 3 (Minimal Magisk 24300)
 
 ## Thanks
 ### [@Kazurin-775](https://github.com/Kazurin-775)

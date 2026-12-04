@@ -6,7 +6,7 @@ use jni::{objects::JString, sys::*};
 type c_bool = bool;
 type Module = crate::module::RawModule;
 
-pub const API_VERSION: c_long = 2;
+pub const API_VERSION: c_long = 3;
 
 #[repr(C)]
 pub(crate) struct ModuleAbi {
@@ -54,6 +54,7 @@ pub struct AppSpecializeArgs<'a> {
     pub app_data_dir: &'a mut JString<'a>,
 
     // Optional arguments. Please check whether the option is `Some` before de-referencing
+    pub fds_to_ignore: Option<&'a mut jintArray>,
     pub is_child_zygote: Option<&'a mut jboolean>,
     pub is_top_app: Option<&'a mut jboolean>,
     pub pkg_data_info_list: Option<&'a mut jobjectArray>,
@@ -112,11 +113,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abi_struct_layouts_match_zygisk_v2() {
+    fn abi_struct_layouts_match_zygisk_v3() {
         let ptr_size = size_of::<*const ()>();
 
-        // AppSpecializeArgs_v1/v2 has 10 required + 6 optional pointer-sized fields
-        assert_eq!(size_of::<AppSpecializeArgs>(), 16 * ptr_size);
+        // AppSpecializeArgs_v3 has 10 required + 7 optional pointer-sized fields
+        assert_eq!(size_of::<AppSpecializeArgs>(), 17 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, uid), 0 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, gid), 1 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, gids), 2 * ptr_size);
@@ -127,20 +128,21 @@ mod tests {
         assert_eq!(offset_of!(AppSpecializeArgs, nice_name), 7 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, instruction_set), 8 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, app_data_dir), 9 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, is_child_zygote), 10 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, is_top_app), 11 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, pkg_data_info_list), 12 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, whitelisted_data_info_list), 13 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, mount_data_dirs), 14 * ptr_size);
-        assert_eq!(offset_of!(AppSpecializeArgs, mount_storage_dirs), 15 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, fds_to_ignore), 10 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, is_child_zygote), 11 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, is_top_app), 12 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, pkg_data_info_list), 13 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, whitelisted_data_info_list), 14 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, mount_data_dirs), 15 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, mount_storage_dirs), 16 * ptr_size);
 
         // ServerSpecializeArgs_v1 has 6 pointer-sized fields
         assert_eq!(size_of::<ServerSpecializeArgs>(), 6 * ptr_size);
 
-        // RawApiTable v2 has 10 pointer-sized fields
+        // RawApiTable v3 has 10 pointer-sized fields
         assert_eq!(size_of::<RawApiTable>(), 10 * ptr_size);
 
-        // ModuleAbi v2 has api_version (c_long, pointer-aligned) + 5 pointers
+        // ModuleAbi v3 has api_version (c_long, pointer-aligned) + 5 pointers
         assert_eq!(
             size_of::<ModuleAbi>(),
             size_of::<c_long>().max(ptr_size) + 5 * ptr_size
