@@ -62,6 +62,36 @@ pub struct AppSpecializeArgs<'a> {
     pub mount_storage_dirs: Option<&'a mut jboolean>,
 }
 
+fn jstring_to_string(env: &mut jni::JNIEnv, value: &JString) -> Option<String> {
+    if value.is_null() {
+        None
+    } else {
+        env.get_string(value).ok().map(Into::into)
+    }
+}
+
+impl<'a> AppSpecializeArgs<'a> {
+    /// Safely read `nice_name` as a Rust `String`, returning `None` if null or unreadable.
+    pub fn nice_name_str(&self, env: &mut jni::JNIEnv) -> Option<String> {
+        jstring_to_string(env, self.nice_name)
+    }
+
+    /// Safely read `app_data_dir` as a Rust `String`, returning `None` if null or unreadable.
+    pub fn app_data_dir_str(&self, env: &mut jni::JNIEnv) -> Option<String> {
+        jstring_to_string(env, self.app_data_dir)
+    }
+
+    /// Safely read `se_info` as a Rust `String`, returning `None` if null or unreadable.
+    pub fn se_info_str(&self, env: &mut jni::JNIEnv) -> Option<String> {
+        jstring_to_string(env, self.se_info)
+    }
+
+    /// Safely read `instruction_set` as a Rust `String`, returning `None` if null or unreadable.
+    pub fn instruction_set_str(&self, env: &mut jni::JNIEnv) -> Option<String> {
+        jstring_to_string(env, self.instruction_set)
+    }
+}
+
 #[repr(C)]
 pub struct ServerSpecializeArgs<'a> {
     pub uid: &'a mut jint,
@@ -73,14 +103,12 @@ pub struct ServerSpecializeArgs<'a> {
 }
 
 /// Zygisk module options, used in [ZygiskApi::set_option()](crate::ZygiskApi::set_option).
-
-// Note: the original definition is `enum Option : int`. This is a best-effort approach.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ZygiskOption {
     /// Force Magisk's denylist unmount routines to run on this process.
     ///
-    /// Setting this option only makes sense in `preAppSpecialize`.
+    /// Setting this option only makes sense in `pre_app_specialize`.
     /// The actual unmounting happens during app process specialization.
     ///
     /// Set this option to force all Magisk and modules' files to be unmounted from the
@@ -96,6 +124,7 @@ pub enum ZygiskOption {
 
 bitflags::bitflags! {
     /// Bit masks of the return value of [ZygiskApi::get_flags()](crate::ZygiskApi::get_flags).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct StateFlags: u32 {
         /// The user has granted root access to the current process.
         const PROCESS_GRANTED_ROOT = (1 << 0);

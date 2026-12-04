@@ -28,9 +28,9 @@ pub unsafe fn module_entry_impl(module: *mut dyn ZygiskModule, table: *const (),
         return;
     }
 
-    // Cast arguments to their concrete types
+    let raw_env: *mut jni::sys::JNIEnv = env.cast();
     let table: &'static RawApiTable = &*table.cast();
-    let Ok(env) = JNIEnv::from_raw(env.cast()) else {
+    let Ok(mut jni_env) = JNIEnv::from_raw(raw_env) else {
         return;
     };
     let Some(register_module) = table.register_module else {
@@ -40,6 +40,7 @@ pub unsafe fn module_entry_impl(module: *mut dyn ZygiskModule, table: *const (),
     let raw_module = RawModule {
         inner: module,
         api_table: table,
+        env: raw_env,
     };
 
     if INITIALIZED
@@ -51,19 +52,18 @@ pub unsafe fn module_entry_impl(module: *mut dyn ZygiskModule, table: *const (),
             (*MODULE_ABI.0.get()).write(ModuleAbi::from_module(raw_module_ptr)) as *mut ModuleAbi;
 
         if register_module(table, module_abi_ptr) {
-            let api = ZygiskApi::from_raw(table);
-            (*module).on_load(api, env);
+            let api = ZygiskApi::from_raw(table, raw_env);
+            (*module).on_load(api, &mut jni_env);
         } else {
             INITIALIZED.store(false, Ordering::Release);
         }
     } else {
-        // Fallback if called more than once in the same process.
         let raw_module_ptr = Box::into_raw(Box::new(raw_module));
         let module_abi_ptr = Box::into_raw(Box::new(ModuleAbi::from_module(raw_module_ptr)));
 
         if register_module(table, module_abi_ptr) {
-            let api = ZygiskApi::from_raw(table);
-            (*module).on_load(api, env);
+            let api = ZygiskApi::from_raw(table, raw_env);
+            (*module).on_load(api, &mut jni_env);
         } else {
             drop(Box::from_raw(module_abi_ptr));
             drop(Box::from_raw(raw_module_ptr));
@@ -80,7 +80,7 @@ pub unsafe fn module_entry_impl(module: *mut dyn ZygiskModule, table: *const (),
 /// impl ZygiskModule for DummyModule {}
 ///
 /// static mut MODULE: DummyModule = DummyModule;
-/// zygisk_module!(core::ptr::addr_of_mut!(MODULE));
+/// zygisk::zygisk_module!(core::ptr::addr_of_mut!(MODULE));
 /// ```
 #[macro_export]
 macro_rules! zygisk_module {
@@ -92,7 +92,6 @@ macro_rules! zygisk_module {
             }))
             .is_err()
             {
-                // Panic messages should be displayed by the default panic hook.
                 std::process::abort();
             }
         }
@@ -112,7 +111,6 @@ macro_rules! zygisk_companion {
     ($func:path) => {
         #[no_mangle]
         pub extern "C" fn zygisk_companion_entry(client: ::std::os::raw::c_int) {
-            // Type check
             let _type_check: fn(::std::os::raw::c_int) = $func;
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 $func(client);

@@ -1,33 +1,62 @@
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import zipfile
 
-target_abi = ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
-out_dir = "./out"
+try:
+    import tomllib
+except ModuleNotFoundError:
+    tomllib = None
 
-module_config = {
-    "id": "rust_zygisk",
-    "name": "RustZygisk",
-    "version": "v1.0.0",
-    "versionCode": 1,
-    "author": "Aobanana",
-    "description": "A Rust Zygisk Module Template"
-}
+DEFAULT_ABIS = ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
+OUT_DIR = "./out"
+
+
+def load_module_config(cargo_toml_path: str = "Cargo.toml") -> dict:
+    if tomllib is not None:
+        with open(cargo_toml_path, "rb") as f:
+            data = tomllib.load(f)
+        return data["package"]["metadata"]["zygisk"]
+
+    # Fallback parser for Python < 3.11
+    config = {}
+    in_section = False
+    with open(cargo_toml_path, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("["):
+                in_section = line == "[package.metadata.zygisk]"
+                continue
+            if in_section and "=" in line:
+                key, val = line.split("=", 1)
+                key = key.strip()
+                val = val.strip()
+                if (val.startswith('"') and val.endswith('"')) or (
+                    val.startswith("'") and val.endswith("'")
+                ):
+                    config[key] = val[1:-1]
+                elif re.fullmatch(r"-?\d+", val):
+                    config[key] = int(val)
+                else:
+                    config[key] = val
+    return config
 
 
 def clean_out():
-    if os.path.exists(out_dir):
-        shutil.rmtree(out_dir)
-    os.makedirs(out_dir, exist_ok=True)
+    if os.path.exists(OUT_DIR):
+        shutil.rmtree(OUT_DIR)
+    os.makedirs(OUT_DIR, exist_ok=True)
 
 
-def build(profile: str):
+def build(abis: list[str], profile: str):
     cmd = ["cargo", "ndk"]
-    for abi in target_abi:
+    for abi in abis:
         cmd.extend(["-t", abi])
-    cmd.extend(["-o", out_dir, "build"])
+    cmd.extend(["-o", OUT_DIR, "build"])
     if profile == "release":
         cmd.append("--release")
     elif profile != "debug":
@@ -35,12 +64,12 @@ def build(profile: str):
     subprocess.run(cmd, check=True)
 
 
-def pack_module(profile: str):
-    zygisk_dir = os.path.join(out_dir, "zygisk")
+def pack_module(abis: list[str], profile: str, module_config: dict):
+    zygisk_dir = os.path.join(OUT_DIR, "zygisk")
     os.makedirs(zygisk_dir, exist_ok=True)
 
-    for abi in target_abi:
-        abi_dir = os.path.join(out_dir, abi)
+    for abi in abis:
+        abi_dir = os.path.join(OUT_DIR, abi)
         if not os.path.isdir(abi_dir):
             raise FileNotFoundError(f"Expected ABI output directory not found: {abi_dir}")
 
@@ -58,18 +87,18 @@ def pack_module(profile: str):
         shutil.rmtree(abi_dir)
 
     zip_name = f"{module_config['id']}-{module_config['version']}-{profile}.zip"
-    zip_path = os.path.join(out_dir, zip_name)
+    zip_path = os.path.join(OUT_DIR, zip_name)
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-        for root, _, files in os.walk(out_dir):
+        for root, _, files in os.walk(OUT_DIR):
             for file in files:
                 file_path = os.path.join(root, file)
                 if os.path.abspath(file_path) == os.path.abspath(zip_path):
                     continue
-                zipf.write(file_path, os.path.relpath(file_path, out_dir))
+                zipf.write(file_path, os.path.relpath(file_path, OUT_DIR))
 
 
-def write_module_info():
-    prop_path = os.path.join(out_dir, "module.prop")
+def write_module_info(module_config: dict):
+    prop_path = os.path.join(OUT_DIR, "module.prop")
     with open(prop_path, "r+", encoding="utf-8") as file:
         file_content = file.read()
         for key, value in module_config.items():
@@ -79,7 +108,7 @@ def write_module_info():
         file.write(file_content)
 
 
-def copy_folder_contents(source_folder, destination_folder):
+def copy_folder_contents(source_folder: str, destination_folder: str):
     for root, _, files in os.walk(source_folder):
         dest_root = root.replace(source_folder, destination_folder, 1)
         os.makedirs(dest_root, exist_ok=True)
@@ -92,11 +121,23 @@ def copy_folder_contents(source_folder, destination_folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build Zygisk Rust module")
-    parser.add_argument("--profile", default="release", help="Cargo build profile (default: release)")
+    parser.add_argument(
+        "--profile",
+        default="release",
+        help="Cargo build profile (default: release)",
+    )
+    parser.add_argument(
+        "--abi",
+        nargs="+",
+        choices=DEFAULT_ABIS,
+        default=DEFAULT_ABIS,
+        help="Target Android ABIs to build (default: all)",
+    )
     args = parser.parse_args()
 
+    module_config = load_module_config()
     clean_out()
-    build(args.profile)
-    copy_folder_contents("./template", out_dir)
-    write_module_info()
-    pack_module(args.profile)
+    build(args.abi, args.profile)
+    copy_folder_contents("./template", OUT_DIR)
+    write_module_info(module_config)
+    pack_module(args.abi, args.profile, module_config)

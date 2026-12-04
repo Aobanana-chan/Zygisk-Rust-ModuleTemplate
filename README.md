@@ -1,12 +1,18 @@
-# Developing Zygisk Modules
+# Developing Zygisk Modules in Rust
 
-This repository hosts a template zygisk module for developers to start developing Zygisk modules. Before developing Zygisk modules, you should first check out the official documentation for [Magisk Modules](https://topjohnwu.github.io/Magisk/guides.html). Do not fork this repository for your new module; either manually clone this repository.
+This repository hosts a Rust template for developing Zygisk modules. Before developing Zygisk modules, you should first check out the official documentation for [Magisk Modules](https://topjohnwu.github.io/Magisk/guides.html). Do not fork this repository for your new module; either manually clone this repository or use it as a template.
+
+## Workspace Structure
+- `crates/zygisk`: Safe/FFI Rust bindings for Zygisk API.
+- `src/lib.rs`: Your Zygisk module implementation (`MyModule` and `companion` entry).
+- `Cargo.toml`: Configure module metadata under `[package.metadata.zygisk]`.
+- `zygisk.map` & `build.rs`: Linker version script keeping only `zygisk_module_entry` and `zygisk_companion_entry` exported.
+- `template/`: Magisk module installer files (`module.prop`, `customize.sh`, `META-INF/`).
 
 ## API
 - The canonical URL of the latest public Zygisk API is [module/jni/zygisk.hpp](https://github.com/topjohnwu/zygisk-module-sample/blob/master/module/jni/zygisk.hpp).
-- The header file is self documented; directly refer to the header source code for all Zygisk API details.
 - Magisk is committed to maintain backwards compatibility forever. That is, whenever there is an API update for Zygisk in a newer Magisk version, Magisk can always load Zygisk modules built for an older Zygisk API.
-- If you do not need the new features introduced in newer API versions, it's perfectly fine to stay on the older API version to maintain maximum compatibility.
+- Switch git branches (`v2`, `v3`, `v4`) depending on the minimum Magisk version you want to target.
 
 |                                        Zygisk API                                         | Minimal Magisk |                                      Diff                                      |
 | :---------------------------------------------------------------------------------------: | :------------: | :----------------------------------------------------------------------------: |
@@ -14,39 +20,43 @@ This repository hosts a template zygisk module for developers to start developin
 |   [v3](https://github.com/topjohnwu/zygisk-module-sample/blob/v3/module/jni/zygisk.hpp)   |     24300      |   [v2..v3](https://github.com/topjohnwu/zygisk-module-sample/compare/v2..v3)   |
 |   [v2](https://github.com/topjohnwu/zygisk-module-sample/blob/v2/module/jni/zygisk.hpp)   |     24000      |                                      N/A                                       |
 
+This branch targets **Zygisk API v2** (Minimal Magisk `24000`).
 
-## Build Dependence
-### 1. [Cargo NDK](https://github.com/bbqsrc/cargo-ndk)
-### 2. [Python3](https://www.python.org/) 
-Test on Python 3.11.4
-
-
+## Build Dependencies
+1. [Cargo NDK](https://github.com/bbqsrc/cargo-ndk)
+2. Android NDK (`ANDROID_NDK_HOME`)
+3. [Python 3](https://www.python.org/) (tested on Python 3.11+)
 
 ## Building
 
 ### 1. Install Cargo NDK
-
-```cargo install cargo-ndk```
-
-For more Details, view https://github.com/bbqsrc/cargo-ndk
-
-### 2. Install Android target for Rust
-
 ```shell
-rustup target add armv7-linux-androideabi   # for arm
+cargo install cargo-ndk
+```
+
+### 2. Install Android targets for Rust
+```shell
+rustup target add armv7-linux-androideabi   # for armeabi-v7a
 rustup target add i686-linux-android        # for x86
-rustup target add aarch64-linux-android     # for arm64
+rustup target add aarch64-linux-android     # for arm64-v8a
 rustup target add x86_64-linux-android      # for x86_64
 ```
 
 ### 3. Build Project with Python
+Build all ABIs in release mode:
+```shell
+python build.py
+```
 
-```python build.py```
+Build a single ABI or debug profile during development:
+```shell
+python build.py --abi arm64-v8a --profile debug
+```
 
-And then, artifact will put in `out`
-
-## Problem
-Only Support API of Version 2
+Artifacts are written to `out/`. After flashing and rebooting, check logs via:
+```shell
+adb logcat -s zygisk_template
+```
 
 ## Thanks
 ### [@Kazurin-775](https://github.com/Kazurin-775)
