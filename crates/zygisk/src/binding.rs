@@ -15,7 +15,7 @@ pub type ino_t = u64;
 type c_bool = bool;
 type Module = crate::module::RawModule;
 
-pub const API_VERSION: c_long = 4;
+pub const API_VERSION: c_long = 5;
 
 #[repr(C)]
 pub(crate) struct ModuleAbi {
@@ -70,6 +70,7 @@ pub struct AppSpecializeArgs<'a> {
     pub whitelisted_data_info_list: Option<&'a mut jobjectArray>,
     pub mount_data_dirs: Option<&'a mut jboolean>,
     pub mount_storage_dirs: Option<&'a mut jboolean>,
+    pub mount_sysprop_overrides: Option<&'a mut jboolean>,
 }
 
 fn jstring_to_string(env: &mut jni::JNIEnv, value: &JString) -> Option<String> {
@@ -151,11 +152,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abi_struct_layouts_match_zygisk_v4() {
+    fn abi_struct_layouts_match_zygisk_v5() {
         let ptr_size = size_of::<*const ()>();
 
-        // AppSpecializeArgs_v4 (= v3) has 10 required + 7 optional pointer-sized fields
-        assert_eq!(size_of::<AppSpecializeArgs>(), 17 * ptr_size);
+        // AppSpecializeArgs_v5 has 10 required + 8 optional pointer-sized fields
+        assert_eq!(size_of::<AppSpecializeArgs>(), 18 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, uid), 0 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, gid), 1 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, gids), 2 * ptr_size);
@@ -173,14 +174,15 @@ mod tests {
         assert_eq!(offset_of!(AppSpecializeArgs, whitelisted_data_info_list), 14 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, mount_data_dirs), 15 * ptr_size);
         assert_eq!(offset_of!(AppSpecializeArgs, mount_storage_dirs), 16 * ptr_size);
+        assert_eq!(offset_of!(AppSpecializeArgs, mount_sysprop_overrides), 17 * ptr_size);
 
         // ServerSpecializeArgs_v1 has 6 pointer-sized fields
         assert_eq!(size_of::<ServerSpecializeArgs>(), 6 * ptr_size);
 
-        // RawApiTable v4 has 10 pointer-sized fields
+        // RawApiTable v5 (= v4) has 10 pointer-sized fields
         assert_eq!(size_of::<RawApiTable>(), 10 * ptr_size);
 
-        // ModuleAbi v4 has api_version (c_long, pointer-aligned) + 5 pointers
+        // ModuleAbi v5 has api_version (c_long, pointer-aligned) + 5 pointers
         assert_eq!(
             size_of::<ModuleAbi>(),
             size_of::<c_long>().max(ptr_size) + 5 * ptr_size
